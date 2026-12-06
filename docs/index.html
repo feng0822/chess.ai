@@ -73,6 +73,15 @@ select{touch-action:manipulation;}
 #eval-black{position:absolute;right:0;top:0;height:100%;background:#1a1a1a;width:50%;transition:width 0.4s ease;}
 #eval-indicator{position:absolute;top:-3px;bottom:-3px;width:3px;background:#fff;left:50%;transform:translateX(-50%);z-index:5;transition:left 0.4s ease;box-shadow:0 0 4px rgba(0,0,0,0.6);}
 #eval-text{text-align:center;font-size:14px;margin-top:4px;color:#3a2010;}
+.eval-source{display:none;font-size:11px;line-height:1;color:#fff;background:#a8602a;border-radius:10px;padding:2px 8px;margin:4px auto 0;width:fit-content;letter-spacing:.5px;}
+.eval-source.show{display:block;}
+/* 几步杀显眼横幅：模拟天天象棋把“杀”作为核心提示项，确保强制杀棋必显且突出 */
+#mateFlag{display:none;margin-top:6px;text-align:center;font-weight:800;font-size:18px;padding:7px 10px;border-radius:6px;letter-spacing:1px;line-height:1.2;}
+#mateFlag.show{display:block;animation:matePulse 1.1s ease-in-out infinite;}
+@keyframes matePulse{0%,100%{transform:scale(1);}50%{transform:scale(1.06);}}
+#mateFlag.red-win{background:#c40000;color:#fff;box-shadow:0 0 12px rgba(196,0,0,.55);}
+#mateFlag.black-win{background:#1a1a1a;color:#ffd24d;box-shadow:0 0 12px rgba(0,0,0,.45);}
+.ap-score.mate{font-weight:800;color:#c40000;}
 /* 加载遮罩 */
 #loading-overlay{
     position:fixed;top:0;left:0;width:100%;height:100%;
@@ -183,6 +192,8 @@ select{touch-action:manipulation;}
             <div id="eval-indicator"></div>
         </div>
         <div id="eval-text">均势</div>
+        <span id="evalSource" class="eval-source">本地评估·粗估</span>
+        <div id="mateFlag" class="mate-flag"></div>
     </div>
     <div class="btn-group">
         <label style="font-size:14px;margin-right:4px;">AI难度：</label>
@@ -385,8 +396,12 @@ function makeEngine(){
             }
         },
         onInfo: (info) => {
-            if (info.score !== undefined && info.scoreType === 'cp') {
-                const sv = (aiSideVal() === 1) ? -info.score : info.score;
+            // 引擎分一律是“当前行棋方视角”，统一按 turnRed 转成红方视角（正=红优）
+            if (info.scoreType === 'mate') {
+                const m = turnRed ? info.score : -info.score;
+                updateEvalFromScore(0, m);
+            } else if (info.scoreType === 'cp' && typeof info.score === 'number') {
+                const sv = turnRed ? info.score : -info.score;
                 updateEvalFromScore(sv);
             }
         },
@@ -411,7 +426,7 @@ async function handleEngineCrash(err){
         await pikafishEngine.init();
         if(engineLoadCancelled){ engineRestarting=false; return; }
         pikafishEngine.setSkillLevel(engineSkillLevel);
-        engineReady = true; engineRestarting = false;
+        engineReady = true; engineRestarting = false; evalDegraded = false; setEvalSourceBadge(false);
         try{ infoDom.querySelector("div").innerText = "皮卡鱼引擎已恢复"; }catch(e){}
     }catch(e){
         engineRestarting = false; engineReady = false;
@@ -432,7 +447,7 @@ async function initPikafishEngine() {
         clearTimeout(fallbackTimer);
         if (engineLoadCancelled) return;
         pikafishEngine.setSkillLevel(engineSkillLevel);
-        engineReady = true;
+        engineReady = true; evalDegraded = false; setEvalSourceBadge(false);
         progressBar.style.width = "100%";
         progressText.innerText = "加载完成！";
         infoDom.querySelector("div").innerText = "皮卡鱼引擎就绪，红方先行";
@@ -633,9 +648,12 @@ const evalRed = document.getElementById("eval-red");
 const evalBlack = document.getElementById("eval-black");
 const evalIndicator = document.getElementById("eval-indicator");
 const evalText = document.getElementById("eval-text");
+const mateFlagEl = document.getElementById("mateFlag");
+const evalSourceEl = document.getElementById("evalSource");
 const MAX_EVAL = 1000; // 天天象棋标准：1000分≈一个车的优势
 
 function updateEvaluation(){
+    hideMateFlag(); // 本地评估无杀棋信息，清除可能因旧局面残留的杀棋横幅
     let evalScore = -evaluateBoard(); // 转为红方视角：正=红优，负=黑优
     let clamped = Math.max(-MAX_EVAL, Math.min(MAX_EVAL, evalScore));
     let pct = 50 + (clamped / MAX_EVAL) * 50;
@@ -998,16 +1016,43 @@ function findBestMove(){
 
 // ========== 皮卡鱼引擎接入 ==========
 let lastEngineScore = null; // 引擎返回的红方视角评分
+let evalDegraded = false; // 引擎降级为本地AI时为真，评估条标注“本地评估·粗估”
 
 
-// 用引擎评分更新评估条（红方视角）
-function updateEvalFromScore(score){
-    let clamped = Math.max(-MAX_EVAL, Math.min(MAX_EVAL, score));
-    let pct = 50 + (clamped / MAX_EVAL) * 50;
+// 几步杀显眼横幅：mate 为红方视角杀棋步数（正=红方胜，负=黑方胜）
+function showMateFlag(mate){
+    if(!mateFlagEl) return;
+    const winRed = mate > 0;
+    mateFlagEl.textContent = (winRed ? '红' : '黑') + '方 ' + Math.abs(mate) + ' 步杀！';
+    mateFlagEl.className = 'mate-flag show ' + (winRed ? 'red-win' : 'black-win');
+}
+function hideMateFlag(){
+    if(!mateFlagEl) return;
+    mateFlagEl.className = 'mate-flag';
+}
+// 引擎降级/恢复时切换“本地评估·粗估”标识，让用户清楚当前评分来源
+function setEvalSourceBadge(show){
+    if(!evalSourceEl) return;
+    if(show) evalSourceEl.classList.add('show');
+    else evalSourceEl.classList.remove('show');
+}
+// 用引擎评分更新评估条（红方视角：正=红优，负=黑优；mate 为红视角杀棋步数）
+function updateEvalFromScore(score, mate){
+    let pct;
+    if(mate !== undefined && mate !== null && mate !== 0){
+        // 杀棋：红杀推到接近最右，黑杀推到接近最左
+        pct = mate > 0 ? 98 : 2;
+        evalText.innerText = evalToText(0, mate);
+        showMateFlag(mate); // 几步杀显眼横幅（红方视角）
+    } else {
+        let clamped = Math.max(-MAX_EVAL, Math.min(MAX_EVAL, score));
+        pct = 50 + (clamped / MAX_EVAL) * 50;
+        evalText.innerText = evalToText(clamped, 0);
+        hideMateFlag();
+    }
     evalRed.style.width = pct + "%";
     evalBlack.style.width = (100 - pct) + "%";
     evalIndicator.style.left = pct + "%";
-    evalText.innerText = evalToText(score, 0);
 }
 
 // AI走棋：皮卡鱼 WASM 引擎（本地浏览器运行），失败降级本地AI
@@ -1021,10 +1066,13 @@ async function aiMove(){
     let engineScore = null;
 
     let aiInfoDetail = null;
+    // 玩家上一步本有强制杀棋时，加深本轮 AI 搜索：确保“落子后是否仍保留杀棋”判定可靠，避免误报“漏杀”。
+    // 复用本次 AI 搜索（不额外发起引擎请求），既规避并发/卡顿，又让 aiInfo.mate 准确反映玩家是否仍保有强制杀棋。
+    const mateConfirm = !!(pendingQuality && pendingQuality.bestMateSteps && pendingQuality.bestMateSteps>0);
     if (engineReady && pikafishEngine) {
         try {
             let fen = boardToFEN();
-            const det = await pikafishEngine.goDetail(fen, ENGINE_MOVETIME, {multiPV:1});
+            const det = await pikafishEngine.goDetail(fen, mateConfirm ? 1800 : ENGINE_MOVETIME, {multiPV:1, depth: mateConfirm ? 22 : undefined});
             aiInfoDetail = det.info;
             let bestmove = det.bestmove;
             if (bestmove && bestmove !== '(none)') {
@@ -1376,11 +1424,22 @@ function finishMove(moveData, engineScore, aiInfo){
     drawBoard();
     renderPieces();
     let redScore = null;
-    if(engineScore !== null && engineScore !== undefined){
-        lastEngineScore = (aiSideVal() === 1) ? -engineScore : engineScore;
+    // aiInfo 是 AI 行棋时（视角=AI）的引擎分析，按 AI 执子转红方视角；降级无引擎时才用本地评估
+    const negate = aiSideVal() === 1; // AI 执黑需取反，执红直接用
+    if(aiInfo && aiInfo.scoreType === 'mate'){
+        evalDegraded = false; setEvalSourceBadge(false);
+        const m = negate ? -aiInfo.score : aiInfo.score;
+        lastEngineScore = null;
+        redScore = m > 0 ? MAX_EVAL : -MAX_EVAL; // 评估曲线杀棋推到端点
+        updateEvalFromScore(0, m);
+    } else if(aiInfo && aiInfo.scoreType === 'cp' && typeof aiInfo.score === 'number'){
+        evalDegraded = false; setEvalSourceBadge(false);
+        lastEngineScore = negate ? -aiInfo.score : aiInfo.score;
         redScore = lastEngineScore;
         updateEvalFromScore(lastEngineScore);
     } else {
+        // 引擎不可用（降级本地 AI）：评估退化为本地子力粗估，明确标注，避免与引擎评分混淆
+        evalDegraded = true; setEvalSourceBadge(true);
         lastEngineScore = null;
         updateEvaluation();
     }
@@ -1426,7 +1485,12 @@ function renderMoveList(){
     const box = document.getElementById('moveList');
     let html = '<div class="move-grid">';
     const cellCls = (i)=> 'mg ' + (reviewIndex===i ? 'review' : (reviewIndex===-1 && i===moveRecords.length-1 ? 'act' : ''));
-    const qBadge = (m)=> (m && m.quality) ? '<span class="mq mq-'+m.quality.cls+'">'+m.quality.label+'</span>' : '';
+    const qBadge = (m)=> {
+        let s='';
+        if(m && m.missedMate) s+='<span class="mq mq-blunder">漏杀'+m.missedMate+'</span>';
+        if(m && m.quality) s+='<span class="mq mq-'+m.quality.cls+'">'+m.quality.label+'</span>';
+        return s;
+    };
     for(let i=0;i<moveRecords.length;i+=2){
         const red=moveRecords[i], black=moveRecords[i+1], no=i/2+1;
         html += `<div class="mg mg-no">${no}.</div>`;
@@ -1445,6 +1509,7 @@ function takeSnapshot(){
     return { board:JSON.parse(JSON.stringify(board)), turnRed, lastMove:lastMove?{...lastMove}:null, inCheckSide, gameOver };
 }
 function resetExt(){
+    hideMateFlag();
     moveRecords=[]; capturedByRed=[]; capturedByBlack=[]; evalHistory=[];
     reviewIndex=-1; hintMove=null; gameResult=null; endReason='';
     redUsedMs=0; blackUsedMs=0; turnStartTs=Date.now();
@@ -1664,21 +1729,25 @@ function pvToNotations(uciList, board0, maxSteps){
     return out;
 }
 // 一条 info 的评分转成红视角文字
-// 局面评分文案（天天象棋口径：100厘兵=1兵；<0.5兵均势；杀棋显N步杀）
+// 局面评分文案（天天象棋口径：单位“分”，100分≈1个兵；车≈1000分；<50分均势；杀棋显N步杀）
 function evalToText(cp, mate){
     if(mate!==undefined && mate!==null && mate!==0){
         return (mate>0?"红":"黑")+"方"+Math.abs(mate)+"步杀";
     }
     if(typeof cp!=="number" || isNaN(cp)) return "均势";
-    const v=cp/100, a=Math.abs(v);
-    if(a<0.5) return "均势";
-    const who=v>0?"红":"黑", lv=a<1.5?"方略优":a<3.0?"方优势":a<5.0?"方大优":"方胜势";
-    return who+lv+" "+(v>0?"+":"")+v.toFixed(1);
+    const a=Math.abs(cp);
+    if(a<50) return "均势"; // <半兵(50分)视为均势
+    const who=cp>0?"红":"黑";
+    const lv=a<150?"方略优":a<300?"方优势":a<500?"方大优":"方胜势";
+    return who+lv+" +"+Math.round(cp)+"分";
 }
 function lineScoreText(ln, sideTurnRed){
-    if(typeof ln.score!=="number" && !(ln.mate!==undefined && ln.mate!==null && ln.mate!==0)) return "均势";
+    const hasMate = ln.mate!==undefined && ln.mate!==null && ln.mate!==0;
+    if(typeof ln.score!=="number" && !hasMate) return "均势";
     const cp = (typeof ln.score==="number") ? (sideTurnRed?ln.score:-ln.score) : 0;
-    return evalToText(cp, ln.mate);
+    // mate 同样是当前行棋方视角，黑行棋时需取反，转成红视角后再交给 evalToText
+    const mate = hasMate ? (sideTurnRed?ln.mate:-ln.mate) : null;
+    return evalToText(cp, mate);
 }
 // 对当前（复盘或实时）局面做多路线分析
 async function analyzePosition(){
@@ -1690,14 +1759,18 @@ async function analyzePosition(){
     panel.innerHTML="<div class=\"ap-title\">引擎多路线分析</div><div>计算中，请稍候…</div>";
     try{
         const sideTurnRed=turnRed;
-        const det=await pikafishEngine.goDetail(boardToFEN(), IS_TOUCH_DEVICE?700:1000, {multiPV:3});
+        const det=await pikafishEngine.goDetail(boardToFEN(), IS_TOUCH_DEVICE?1000:1500, {multiPV:3, depth:18});
         const lines=(det.lines&&det.lines.length)?det.lines:(det.info?[det.info]:[]);
+        // 最优路线为强制杀棋时，显眼提示“几步杀”
+        const bestMate = (lines[0] && lines[0].mate!==undefined && lines[0].mate!==null && lines[0].mate!==0) ? (sideTurnRed?lines[0].mate:-lines[0].mate) : null;
+        if(bestMate!==null) showMateFlag(bestMate); else hideMateFlag();
         let html="<div class=\"ap-title\">皮卡鱼推荐 · 现在轮到"+(sideTurnRed?"红":"黑")+"方</div>";
         if(!lines.length){ html+="<div>引擎未返回路线</div>"; }
         lines.slice(0,3).forEach((ln,idx)=>{
             const score=lineScoreText(ln,sideTurnRed);
+            const isMate = ln.mate!==undefined && ln.mate!==null && ln.mate!==0;
             const pvs=pvToNotations(ln.pv||[], board, 6).join(" ");
-            html+="<div class=\"ap-line\"><span class=\"ap-no\">"+(idx+1)+"</span><span class=\"ap-score\">"+score+"</span><span class=\"ap-pv\">"+pvs+"</span></div>";
+            html+="<div class=\"ap-line\"><span class=\"ap-no\">"+(idx+1)+"</span><span class=\"ap-score"+(isMate?' mate':'')+"\">"+score+"</span><span class=\"ap-pv\">"+pvs+"</span></div>";
         });
         panel.innerHTML=html;
         lastAnalyzePV=(lines[0]&&lines[0].pv)||[];
@@ -1822,18 +1895,25 @@ async function analyzeCustom(){
 // 棋盘坐标 -> 皮卡鱼 UCI（parsePikafishMove 的逆运算）
 // 玩家落子：先对“落子前局面”做一次引擎分析（用于着法质量），再真正走子
 async function commitPlayerMove(sr,sc,r,c){
-    let bestUci=null, bestForPlayer=null;
+    let bestUci=null, bestForPlayer=null, bestMateSteps=null;
     if(qualityOn && engineReady && pikafishEngine){
         isAnalyzing=true;
         infoDom.querySelector("div").innerText="分析中...";
         try{
             const fenBefore=boardToFEN();
-            const det=await pikafishEngine.goDetail(fenBefore, QUALITY_MOVETIME, {multiPV:1});
+            const det=await pikafishEngine.goDetail(fenBefore, QUALITY_MOVETIME, {multiPV:1, depth:16});
             bestUci=det.bestmove;
             const inf=det.info;
             if(inf){
-                if(inf.mate!==undefined && inf.mate!==null){ bestForPlayer = inf.mate>0?MATE_CP:(inf.mate<0?-MATE_CP:0); }
-                else if(typeof inf.score==="number"){ bestForPlayer=inf.score/100; } // cp 厘兵 -> 兵分
+                if(inf.mate!==undefined && inf.mate!==null){
+                    bestForPlayer = inf.mate>0?MATE_CP:(inf.mate<0?-MATE_CP:0);
+                    if(inf.mate>0) bestMateSteps = inf.mate; // 玩家（行棋方）有强制杀棋，记录步数供“漏杀”检测
+                }
+                else if(typeof inf.score==="number"){ bestForPlayer=inf.score; } // 引擎 cp 直接作为“分”（100cp≈1兵，与评估条同一尺度）
+            }
+            // 落子前：若玩家（当前行棋方）有强制杀棋，立即显眼提示“几步杀”
+            if(inf && inf.mate!==undefined && inf.mate!==null && inf.mate>0){
+                showMateFlag(turnRed?inf.mate:-inf.mate);
             }
         }catch(e){ bestUci=null; bestForPlayer=null; }
         isAnalyzing=false;
@@ -1841,7 +1921,7 @@ async function commitPlayerMove(sr,sc,r,c){
     }
     saveHistory();
     selected=null; validMoves=[];
-    pendingQuality={ bestUci, bestForPlayer, myUci:moveToUci(sr,sc,r,c), recIndex:-1 };
+    pendingQuality={ bestUci, bestForPlayer, bestMateSteps, myUci:moveToUci(sr,sc,r,c), recIndex:-1 };
     const __pre=preMoveCapture(sr,sc,r,c);
     animateMove(sr,sc,r,c,()=>{
         board[r][c]={...board[sr][sc]};
@@ -1849,7 +1929,11 @@ async function commitPlayerMove(sr,sc,r,c){
         turnRed=!turnRed;
         positionHistory.push(boardKey());
         lastMove={sr,sc,tr:r,tc:c};
-        updateCheckStatus(); updateEvaluation(); checkGameEnd();
+        updateCheckStatus(); checkGameEnd();
+        // 引擎可用时保持上一步引擎评估条不变（避免本地子力粗估与其后引擎评分产生跳变）；
+        // 仅清除可能过期的“几步杀”横幅，待 AI 落子后由引擎统一重算。
+        if(engineReady && pikafishEngine){ hideMateFlag(); }
+        else { updateEvaluation(); } // 无引擎才用本地子力粗估
         if(!gameOver){
             infoDom.querySelector("div").innerText=turnRed?"红方走棋":"黑方走棋";
             afterMoveCommitted(sr,sc,r,c,__pre,null);
@@ -1861,15 +1945,14 @@ async function commitPlayerMove(sr,sc,r,c){
         drawBoard(); renderPieces();
     });
 }
-// 按“最佳着与实战着的兵分分差”分类着法质量
+// 按“最佳着与实战着的兵分分差”分类着法质量（对标天天象棋复盘：优/良/中/差/错）
 function classifyQuality(loss,isBest,playerWon){
-    if(playerWon) return {label:"妙手",cls:"best"};
-    if(isBest) return {label:"最佳",cls:"best"};
+    if(playerWon || isBest) return {label:"优",cls:"best"};
     if(loss===null||loss===undefined) return null;
-    if(loss<=20) return {label:"正着",cls:"ok"};
-    if(loss<=60) return {label:"缓手",cls:"inacc"};
-    if(loss<=200) return {label:"错着",cls:"mistake"};
-    return {label:"漏着",cls:"blunder"};
+    if(loss<=30) return {label:"良",cls:"ok"};
+    if(loss<=100) return {label:"中",cls:"inacc"};
+    if(loss<=250) return {label:"差",cls:"mistake"};
+    return {label:"错",cls:"blunder"};
 }
 // AI 回手后（或玩家终局时）回填玩家上一步的质量徽章
 function applyPendingQuality(aiInfo){
@@ -1880,7 +1963,7 @@ function applyPendingQuality(aiInfo){
     let actualForPlayer=null;
     if(aiInfo){
         if(aiInfo.mate!==undefined && aiInfo.mate!==null){ actualForPlayer=aiInfo.mate>0?-MATE_CP:MATE_CP; }
-        else if(typeof aiInfo.score==="number"){ actualForPlayer=-aiInfo.score/100; } // AI视角 -> 玩家视角
+        else if(typeof aiInfo.score==="number"){ actualForPlayer=-aiInfo.score; } // AI视角(cp) -> 玩家视角(分)，与 bestForPlayer 同尺度
     }
     const isBest=!!(pendingQuality.bestUci && pendingQuality.myUci && pendingQuality.bestUci===pendingQuality.myUci);
     let loss=null;
@@ -1890,6 +1973,13 @@ function applyPendingQuality(aiInfo){
     const playerWon=gameOver && (gameResult==="red"?playerSide===2:playerSide===1);
     const q=classifyQuality(loss,isBest,playerWon);
     if(q){ rec.quality=q; }
+    // 漏杀检测：玩家本有强制杀棋（bestMateSteps>0），但实战着后已无强制杀棋（actualForPlayer 不再是 MATE_CP）
+    // 说明：玩家有杀棋时 aiMove 已加深搜索，aiInfo.mate 可靠；若实战后仍保留强制杀棋则 actualForPlayer===MATE_CP，不标记漏杀。
+    // 排除 actualForPlayer===null（无 AI 复盘，如玩家这步直接将死结束对局）——那是胜利杀棋，非漏杀
+    if(pendingQuality.bestMateSteps && pendingQuality.bestMateSteps>0 && actualForPlayer!==null && actualForPlayer!==MATE_CP){
+        rec.missedMate = pendingQuality.bestMateSteps; // 玩家（行棋方）视角的杀棋步数
+        infoDom.querySelector("div").innerText = "漏杀！你本有 "+pendingQuality.bestMateSteps+" 步杀却走漏了";
+    }
     pendingQuality=null;
     renderMoveList(); saveCurrentGame();
 }
@@ -1902,15 +1992,24 @@ async function showHint(){
     hintBusy=true;
     const oldText=infoDom.querySelector('div').innerText;
     infoDom.querySelector('div').innerText='正在计算推荐着法...';
+    let mateMsg=false;
     try{
-        const bm=await pikafishEngine.go(boardToFEN(),500);
+        const det=await pikafishEngine.goDetail(boardToFEN(), 800, {multiPV:1, depth:16});
+        const bm=det.bestmove;
         if(bm && bm!=='(none)'){
             hintMove=parsePikafishMove(bm); drawBoard(); renderPieces();
+            const inf=det.info;
+            if(inf && inf.mate!==undefined && inf.mate!==null && inf.mate!==0){
+                const m=turnRed?inf.mate:-inf.mate;
+                showMateFlag(m);
+                infoDom.querySelector('div').innerText=(m>0?'红':'黑')+'方'+Math.abs(m)+'步杀！按棋盘绿箭头落子';
+                mateMsg=true;
+            }
             setTimeout(()=>{ hintMove=null; drawBoard(); renderPieces(); },6000);
         }
     }catch(e){ infoDom.querySelector('div').innerText='提示失败'; }
     hintBusy=false;
-    if(!gameOver && reviewIndex===-1) infoDom.querySelector('div').innerText=oldText;
+    if(!gameOver && reviewIndex===-1 && !mateMsg) infoDom.querySelector('div').innerText=oldText;
 }
 
 // ---------- 第二梯队：棋谱导出 / FEN ----------
@@ -2062,14 +2161,15 @@ if ('serviceWorker' in navigator) {
   if(!mask){
     mask = document.createElement('div');
     mask.id = 'loginMask';
-    mask.style.cssText = 'position:fixed;inset:0;background:rgba(240,226,203,0.98);z-index:99999;display:flex;align-items:center;justify-content:center;';
+    mask.style.cssText = 'position:fixed;inset:0;background:rgba(240,226,203,0.98);z-index:99999;display:none;align-items:center;justify-content:center;';
     mask.innerHTML = '<div style="background:#fbf3e4;padding:30px;border-radius:12px;box-shadow:0 10px 40px rgba(0,0,0,.2);text-align:center;max-width:320px;width:90%;">'
       + '<h2 style="color:#5c3010;margin-bottom:6px;">中国象棋 AI 对弈</h2>'
-      + '<p style="color:#8a6040;font-size:13px;margin-bottom:20px;">请登录或注册后开始对弈</p>'
+      + '<p style="color:#8a6040;font-size:13px;margin-bottom:20px;">登录或注册可云端保存战绩，不登录也能直接对弈</p>'
       + '<input id="maskEmail" type="email" placeholder="邮箱" style="width:100%;padding:10px;margin:6px 0;border:1px solid #cbb089;border-radius:6px;font-size:14px;box-sizing:border-box;">'
       + '<input id="maskPwd" type="password" placeholder="密码" style="width:100%;padding:10px;margin:6px 0;border:1px solid #cbb089;border-radius:6px;font-size:14px;box-sizing:border-box;">'
       + '<button id="maskLogin" style="width:100%;padding:11px;margin-top:10px;background:#703810;color:#f0e2cb;border:none;border-radius:6px;font-size:15px;cursor:pointer;">登录</button>'
       + '<button id="maskReg" style="width:100%;padding:11px;margin-top:8px;background:#e0c9a6;color:#5c3010;border:1px solid #b8946a;border-radius:6px;font-size:14px;cursor:pointer;">注册新账号</button>'
+      + '<button id="maskGuest" style="width:100%;padding:11px;margin-top:8px;background:transparent;color:#8a6040;border:1px dashed #b8946a;border-radius:6px;font-size:14px;cursor:pointer;">不登录，直接对弈</button>'
       + '<p id="maskMsg" style="color:#c40000;font-size:13px;margin-top:10px;min-height:18px;"></p>'
       + '</div>';
     document.body.appendChild(mask);
@@ -2100,6 +2200,7 @@ if ('serviceWorker' in navigator) {
 
   document.getElementById('maskLogin').addEventListener('click', doLogin);
   document.getElementById('maskReg').addEventListener('click', doRegister);
+  document.getElementById('maskGuest').addEventListener('click', ()=>{ mask.style.display = 'none'; });
 
   function refreshBtn(user){
     if(!loginBtn) return;
@@ -2128,7 +2229,7 @@ if ('serviceWorker' in navigator) {
         } else {
           await sb.auth.signOut();
           refreshBtn(null);
-          mask.style.display = 'flex';
+          alert('已退出登录，仍可继续对弈');
         }
         return;
       }
