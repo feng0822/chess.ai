@@ -26,8 +26,9 @@
 ### 第三阶段：工程化 / 健壮性 / 移动端
 - **纯规则内核 `docs/js/rules.js`**：零 DOM、零全局的 ES Module（走子规则、将军/白脸将、合法着法、中文记谱、FEN/UCI），浏览器与 Node 共用同一份代码
 - **单元测试**：`tests/` 用 Node 内置 `node:test`（零第三方依赖），覆盖蹩马腿/塞象眼/炮架/九宫/送将/记谱/FEN 等 14 组用例，`npm test` 运行
+- **端到端回归（改良项 3）**：`npm run test:e2e` 一把跑三套 53 断言——本地冒烟 20（`tests/smoke-e2e.cjs`）+ 线上 github.io 冒烟 20 + 托管镜像双人联机 13（`tests/online-e2e.cjs`），由 `tests/run-all.cjs` 汇总（逐条 PASS/FAIL + 套件小结，与部落游戏回归口径对齐）。冒烟覆盖：加载健康（无登录墙、0 页面错误、0 意外失败请求）、AI 对弈流程（走子应招/悔棋/提示/复盘导航/重开/换边）、存档续盘、Service Worker 断网离线可玩、联机 origin 门槛（非白名单域显示镜像提示并禁用建房/加房）。E2E 依赖本机 Edge + 部落工程 playwright-core，故不在 CI 跑（CI 保留语法门+单测）
 - **持续集成**：GitHub Actions（`.github/workflows/ci.yml`）在 Node 18/20/22 上自动跑内联模块语法检查、JS 语法检查与全部单测
-- **常用命令**：`npm run verify`（语法门+单测一把过）、`npm run serve`（零依赖本地预览，正确返回 wasm MIME）、`npm test`
+- **常用命令**：`npm run verify`（语法门+单测一把过）、`npm run test:e2e`（三套端到端）、`npm run serve`（零依赖本地预览，正确返回 wasm MIME）、`npm test`
 - **健壮性**：localStorage 存档损坏自动重置不白屏；对局列表文本转义防注入；引擎 Worker 运行期崩溃自动重启、连续崩溃稳定降级本地 AI；Service Worker 检测到新版本浮出“点击刷新”提示
 - **移动端**：棋子支持手指拖拽落子（Pointer Events，跟手移动、非法落点回弹），同时保留点选；桌面鼠标同样可拖
 - 引擎不可用时自动降级为本地 Minimax AI
@@ -180,7 +181,7 @@ chess_project/
 - **入口**：工具栏「⚔ 联机」。创建房间执红先行，朋友凭 6 位房间码加入执黑；轮次/成员/坐标由云端校验，断线后凭房间码自动重连回放。
 - **后端**：复用部落游戏同一 CloudBase 环境（匿名登录 + PostgreSQL rpc）。表 `chess_rooms` / `chess_moves`，五个 `SECURITY DEFINER` 函数 `chess_create_room / chess_join_room / chess_push_move / chess_finish / chess_resign`（`cloud/70–78`，一键脚本 `cloud/run-all-chess.sql`）。规则合法性由双方客户端规则内核校验，接收方先 `simulateMove` 再落子，非法即冻结防 desync。
 - **Origin 限制**：免费体验版跨域白名单只含托管默认域名，github.io / localhost 无法加白。故联机入口为托管镜像 `chess-live.html`（`tools/embed-chess.py` 生成的资源内嵌单文件）；github.io 主站联机按钮显示镜像跳转提示，AI 对弈不受影响。
-- **测试**：`node tests/online-e2e.cjs [baseUrl]` —— 双隔离上下文真实对局，断言着法同步、服务端轮次拒绝、认输结算与重连清理。
+- **测试**：`npm run test:e2e` 统一入口（含本套）；单跑 `node tests/online-e2e.cjs [baseUrl]` —— 双隔离上下文真实对局，13 断言：着法同步、服务端轮次/终局拒绝（直连 rpc）、认输结算与重连清理。
 
 ## License
 

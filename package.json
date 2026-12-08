@@ -10,7 +10,10 @@
     "check:rules": "node --check docs/js/rules.js",
     "check:inline": "node scripts/check-inline-module.cjs",
     "check:js": "node --check docs/js/rules.js && node --check docs/pikafish-engine.js && node --check docs/worker.js && node --check docs/sw.js",
-    "verify": "npm run check:inline && npm run check:js && npm test"
+    "verify": "npm run check:inline && npm run check:js && npm test",
+    "test:smoke": "node tests/smoke-e2e.cjs",
+    "test:online": "node tests/online-e2e.cjs",
+    "test:e2e": "node tests/run-all.cjs"
   },
   "engines": {
     "node": ">=18"
