@@ -215,6 +215,7 @@ select{touch-action:manipulation;}
         <button id="soundBtn">🔊 声音</button>
         <button id="movesBtn">棋谱</button>
         <button id="gamesBtn">对局记录</button>
+        <button id="onlineBtn">⚔ 联机</button>
         <button id="exportBtn">导出棋谱</button>
         <button id="loginBtn">👤 登录</button>
         <button id="installBtn" style="display:none">安装到桌面</button>
@@ -296,6 +297,25 @@ select{touch-action:manipulation;}
     <div id="loading-status"></div>
     <div id="loading-fallback">
         <button id="fallback-btn">网络较慢？使用本地 AI 对弈</button>
+    </div>
+</div>
+<div id="onlineBar" style="display:none;position:fixed;top:8px;left:50%;transform:translateX(-50%);z-index:80;background:#703810;color:#f0e2cb;padding:8px 14px;border-radius:10px;font-size:14px;box-shadow:0 2px 10px rgba(0,0,0,.35);max-width:94vw;box-sizing:border-box;">
+    <span id="onlineInfo">联机中</span>
+    <button id="onlineResignBtn" style="margin-left:10px;padding:4px 10px;background:#a03020;color:#fff;border:none;border-radius:6px;cursor:pointer;">认输</button>
+    <button id="onlineLeaveBtn" style="margin-left:6px;padding:4px 10px;background:#f0e2cb;color:#703810;border:none;border-radius:6px;cursor:pointer;">退出</button>
+</div>
+<div id="onlineModal" style="display:none;position:fixed;inset:0;z-index:90;background:rgba(20,10,4,.55);align-items:center;justify-content:center;">
+    <div style="background:#f0e2cb;border:2px solid #703810;border-radius:12px;padding:20px 22px;width:min(420px,92vw);box-sizing:border-box;color:#4a2a10;">
+        <div style="font-size:18px;font-weight:700;margin-bottom:8px;">⚔ 人人联机对战</div>
+        <div style="font-size:13px;line-height:1.6;margin-bottom:12px;">创建房间把 6 位房间码发给朋友；朋友输入房间码加入后开局：创建者执红先行，加入者执黑。轮次由云端校验，断线后可凭房间码重连。</div>
+        <button id="onlineCreateBtn" style="width:100%;padding:11px;background:#703810;color:#f0e2cb;border:none;border-radius:6px;font-size:15px;cursor:pointer;">创建房间（执红）</button>
+        <div style="display:flex;gap:8px;margin-top:10px;">
+            <input id="onlineJoinCode" maxlength="6" placeholder="输入 6 位房间码" style="flex:1;padding:10px;border:1px solid #b09060;border-radius:6px;font-size:15px;text-transform:uppercase;background:#fff8ec;color:#4a2a10;">
+            <button id="onlineJoinBtn" style="padding:10px 16px;background:#a06020;color:#fff;border:none;border-radius:6px;font-size:15px;cursor:pointer;">加入</button>
+        </div>
+        <div id="onlineMsg" style="font-size:13px;margin-top:10px;min-height:18px;color:#8a4a20;"></div>
+        <div id="onlineOriginNote" style="display:none;font-size:12px;line-height:1.7;color:#6b4a20;background:rgba(112,56,16,.08);padding:8px 10px;border-radius:8px;margin-top:8px;">人人联机需在云开发白名单域名下运行（免费套餐不能给 github.io 加跨域白名单）。<a id="onlineMirrorLink" href="#" target="_blank" style="color:#a03020;font-weight:700;">打开联机镜像 ↗</a>；主站继续提供完整 AI 对弈。</div>
+        <button id="onlineCloseBtn" style="margin-top:8px;width:100%;padding:9px;background:transparent;color:#703810;border:1px solid #b09060;border-radius:6px;cursor:pointer;">关闭</button>
     </div>
 </div>
 <script src="pikafish-engine.js"></script>
@@ -538,6 +558,7 @@ function rewindExt(){
     if(evalHistory.length) evalHistory.pop();
 }
 function undo(){
+    if(online) return; // 联机不允许悔棋（云端着法序列不可逆）
     if(history.length===0 || isAiThinking) return;
     if(reviewIndex!==-1) gotoLive(); // 复盘模式先回到当前
     const isPlayerTurn = (turnRed && playerSide===2) || (!turnRed && playerSide===1);
@@ -572,6 +593,7 @@ function undo(){
 undoBtn.onclick = undo;
 
 function resetGame(allowAi){
+    if(online) return; // 联机对局中禁止重置（退出联机时由联机模块自行重置）
     if(allowAi===undefined) allowAi=true;
     // 停止引擎当前思考
     if (pikafishEngine && engineReady) {
@@ -611,12 +633,24 @@ let aiTimeLimit = IS_TOUCH_DEVICE ? 3000 : 8000; // 迭代加深时间上限(ms)
 let positionHistory = []; // 局面历史，用于长将/重复检测
 let searchStartTime = 0;
 let playerSide = 2; // 玩家执子：2=红方, 1=黑方
+// ===== 人人联机运行时（函数体见文件尾联机模块）=====
+let online = null;          // {roomId, code, side:'red'|'black', appliedPly, status, desync}
+let onlineDb = null;        // CloudBase rdb 句柄
+let onlineUid = '';
+let onlinePollTimer = null;
+let onlinePollBusy = false;
+let savedQualityOn = null;
+const ONLINE_DISABLED_IDS = ['restartBtn','undoBtn','hintBtn','editBtn','analyzeBtn','rvFirst','rvPrev','rvNext','rvLive','sideSelect'];
+// 联机只在 CloudBase 默认白名单域名（托管镜像）可用；github.io / localhost 被跨域白名单拦截
+const ONLINE_ORIGIN_OK = /(^|\.)tcloudbaseapp\.com$/.test(location.hostname);
+const ONLINE_MIRROR_URL = 'https://cultural-sparrow-d5ey9ed15916270-1541635597.tcloudbaseapp.com/chess-online.html';
 const aiSideVal = () => 3 - playerSide; // AI执子
 const boardFlipped = () => playerSide === 1; // 黑方在下时翻转棋盘
 function viewR(r){ return boardFlipped() ? 9 - r : r; }
 function viewC(c){ return boardFlipped() ? 8 - c : c; }
 
 document.getElementById("sideSelect").onchange = function(){
+    if(online) return; // 联机执子由房间决定
     playerSide = parseInt(this.value);
     resetGame();
 };
@@ -1057,6 +1091,7 @@ function updateEvalFromScore(score, mate){
 
 // AI走棋：皮卡鱼 WASM 引擎（本地浏览器运行），失败降级本地AI
 async function aiMove(){
+    if(online) return; // 联机模式对手是真人，云端 relay 代替 AI
     const isAiTurn = turnRed ? (playerSide===1) : (playerSide===2);
     if(gameOver || !isAiTurn || isAiThinking) return;
     isAiThinking = true;
@@ -1134,6 +1169,7 @@ canvas.onpointerdown = function(e){
 
 function handleClick(r,c){
     if(editMode){ editPlace(r,c); return; }
+    if(online && online.desync) return; // 云端同步异常时冻结落子，避免局面分叉
     if(gameOver || isAiThinking || hintBusy || isAnalyzing) return;
     if(reviewIndex!==-1){ gotoLive(); return; } // 复盘时点棋盘，先回到当前局面
     const isPlayerTurn = (turnRed && playerSide===2) || (!turnRed && playerSide===1);
@@ -1591,7 +1627,7 @@ function afterMoveCommitted(sr,sc,tr,tc,pre,score){
     const s = (score===null||score===undefined) ? -evaluateBoard() : score; // 红方视角
     evalHistory.push(s);
     renderCaptured(); renderMoveList(); drawEvalChart(); refreshReviewButtons(); renderClock();
-    saveCurrentGame();
+    if(!online) saveCurrentGame(); // 联机局面以云端着法序列为准，不写本地 AI 存档
     if(pendingQuality && moverSide===playerSide){
         pendingQuality.recIndex = moveRecords.length-1;
         if(gameOver) applyPendingQuality(null); // 玩家这步直接结束对局（杀）
@@ -1937,10 +1973,11 @@ async function commitPlayerMove(sr,sc,r,c){
         if(!gameOver){
             infoDom.querySelector("div").innerText=turnRed?"红方走棋":"黑方走棋";
             afterMoveCommitted(sr,sc,r,c,__pre,null);
-            aiMove();
+            if(online) onlinePush(sr,sc,r,c); else aiMove();
         }else{
             infoDom.querySelector("div").innerText="游戏结束";
             afterMoveCommitted(sr,sc,r,c,__pre,null);
+            if(online) onlineFinishLocal();
         }
         drawBoard(); renderPieces();
     });
@@ -1985,6 +2022,7 @@ function applyPendingQuality(aiInfo){
 }
 // ---------- 引擎着法提示 ----------
 async function showHint(){
+    if(online) return; // 联机不提供提示
     if(gameOver||isAiThinking||hintBusy||reviewIndex!==-1) return;
     const isPlayerTurn=(turnRed&&playerSide===2)||(!turnRed&&playerSide===1);
     if(!isPlayerTurn) return;
@@ -2126,6 +2164,204 @@ function showUpdateToast(){
     t.onclick=()=>location.reload();
     document.body.appendChild(t);
 }
+// ========== 人人联机（CloudBase relay：房间码 + 着法序列 + 服务端轮次校验）==========
+const ONLINE_ENV = 'cultural-sparrow-d5ey9ed15916270';
+const ONLINE_REGION = 'ap-shanghai';
+const ONLINE_SDK_URL = 'https://static.cloudbase.net/cloudbase-js-sdk/3.11.2/cloudbase.full.js';
+function onlineLoadSdk(){
+    if (window.cloudbase) return Promise.resolve(window.cloudbase);
+    if (window.__chessCloudSdkPromise) return window.__chessCloudSdkPromise;
+    window.__chessCloudSdkPromise = new Promise((resolve, reject) => {
+        const s = document.createElement('script');
+        s.src = ONLINE_SDK_URL; s.async = true;
+        s.onload = () => window.cloudbase ? resolve(window.cloudbase) : reject(new Error('CloudBase SDK 已加载但没有全局对象'));
+        s.onerror = () => { window.__chessCloudSdkPromise = null; reject(new Error('CloudBase SDK 加载失败，请检查网络')); };
+        document.head.appendChild(s);
+    });
+    return window.__chessCloudSdkPromise;
+}
+async function onlineEnsure(){
+    if (onlineDb) return onlineDb;
+    const sdk = await onlineLoadSdk();
+    const app = sdk.init({ env: ONLINE_ENV, region: ONLINE_REGION });
+    const auth = app.auth;
+    const ar = await auth.signInAnonymously();
+    if (ar && ar.error) throw ar.error;
+    const uid = (auth.currentUser && auth.currentUser.uid) || (ar && ar.data && ar.data.user && ar.data.user.uid);
+    if (!uid) throw new Error('匿名登录成功，但没有拿到 UID');
+    onlineUid = uid;
+    onlineDb = app.rdb();
+    return onlineDb;
+}
+async function onlineRpc(fn, params){
+    const r = await onlineDb.rpc(fn, params || {});
+    if (r.error) throw r.error;
+    return Array.isArray(r.data) ? r.data[0] : r.data;
+}
+function setOnlineInfo(){
+    const el = document.getElementById('onlineInfo');
+    if (!el || !online) return;
+    const sideTxt = online.side === 'red' ? '红' : '黑';
+    const st = online.status === 'waiting' ? '等待对手加入…'
+        : online.status === 'finished' ? '对局结束'
+        : (turnRed ? '红方走棋' : '黑方走棋');
+    el.textContent = '房间 ' + online.code + ' · 你执' + sideTxt + ' · ' + st + (online.desync ? ' · 同步异常，请退出重连' : '');
+}
+function applyRemoteMove(m, useAnim){
+    if (!online) return false;
+    if (Number(m.ply) <= online.appliedPly) return true;
+    // 接收方先用本地规则内核校验，非法着法拒绝落子并标记分叉
+    if (!simulateMove(m.sr, m.sc, m.tr, m.tc)) { online.desync = true; setOnlineInfo(); return false; }
+    const pre = preMoveCapture(m.sr, m.sc, m.tr, m.tc);
+    const done = () => {
+        board[m.tr][m.tc] = { ...board[m.sr][m.sc] };
+        board[m.sr][m.sc] = { side: 0, id: 0 };
+        turnRed = !turnRed;
+        positionHistory.push(boardKey());
+        lastMove = { sr: m.sr, sc: m.sc, tr: m.tr, tc: m.tc };
+        updateCheckStatus(); checkGameEnd();
+        if (!gameOver) infoDom.querySelector("div").innerText = turnRed ? "红方走棋" : "黑方走棋";
+        afterMoveCommitted(m.sr, m.sc, m.tr, m.tc, pre, null);
+        online.appliedPly = Number(m.ply);
+        drawBoard(); renderPieces();
+        if (gameOver) onlineFinishLocal();
+        setOnlineInfo();
+    };
+    if (useAnim) animateMove(m.sr, m.sc, m.tr, m.tc, done); else done();
+    return true;
+}
+function enterOnline(info, moves){
+    if (onlinePollTimer) { clearInterval(onlinePollTimer); onlinePollTimer = null; }
+    online = null;
+    playerSide = info.side === 'red' ? 2 : 1;
+    const ss = document.getElementById('sideSelect'); if (ss) ss.value = String(playerSide);
+    savedQualityOn = qualityOn; qualityOn = false; // 联机不做引擎质量分析，降低落子延迟
+    resetGame(false);
+    online = { roomId: info.room_id, code: info.code, side: info.side, appliedPly: 0, status: info.status || 'waiting', desync: false };
+    try { localStorage.setItem('chess_online_session', JSON.stringify({ code: info.code })); } catch (e) {}
+    ONLINE_DISABLED_IDS.forEach(id => { const el = document.getElementById(id); if (el) el.disabled = true; });
+    document.getElementById('onlineBar').style.display = 'block';
+    document.getElementById('onlineModal').style.display = 'none';
+    if (Array.isArray(moves)) moves.forEach(m => applyRemoteMove(m, false));
+    setOnlineInfo();
+    onlinePollTimer = setInterval(onlinePoll, 1200);
+    onlinePoll();
+}
+function onlinePush(sr, sc, tr, tc){
+    (async () => {
+        for (let attempt = 0; attempt < 3; attempt++) {
+            try {
+                await onlineRpc('chess_push_move', { p_room: online.roomId, p_sr: sr, p_sc: sc, p_tr: tr, p_tc: tc });
+                return;
+            } catch (e) {
+                const msg = String((e && e.message) || e);
+                if (/NOT_YOUR_TURN|NOT_PLAYING|ROOM_NOT_FOUND|NOT_MEMBER/.test(msg)) { online.desync = true; setOnlineInfo(); return; }
+                if (attempt === 2) { online.desync = true; setOnlineInfo(); return; }
+                await new Promise(r => setTimeout(r, 700));
+            }
+        }
+    })();
+}
+function onlineFinishLocal(){
+    if (!online || !gameResult) return;
+    const room = online.roomId, res = gameResult;
+    (async () => { try { await onlineRpc('chess_finish', { p_room: room, p_result: res }); } catch (e) {} })();
+}
+async function onlinePoll(){
+    if (!online || onlinePollBusy) return;
+    onlinePollBusy = true;
+    try {
+        const rr = await onlineDb.from('chess_rooms').select('*').eq('id', online.roomId).limit(1);
+        const room = rr.data && rr.data[0];
+        if (room) {
+            online.status = room.status;
+            const mr = await onlineDb.from('chess_moves').select('*').eq('room_id', online.roomId).gt('ply', online.appliedPly).order('ply', 'asc');
+            (mr.data || []).forEach(m => applyRemoteMove(m, true));
+            if (room.status === 'finished' && !gameOver) {
+                gameOver = true; gameResult = room.result; endReason = '联机结算';
+                infoDom.querySelector("div").innerText = "游戏结束";
+                finishGameResult();
+            }
+            setOnlineInfo();
+        }
+    } catch (e) { /* 网络抖动静默重试 */ }
+    finally { onlinePollBusy = false; }
+}
+async function onlineResign(){
+    if (!online) return;
+    try { await onlineRpc('chess_resign', { p_room: online.roomId }); onlinePoll(); }
+    catch (e) { setOnlineInfo(); }
+}
+function onlineLeave(){
+    if (onlinePollTimer) { clearInterval(onlinePollTimer); onlinePollTimer = null; }
+    online = null;
+    try { localStorage.removeItem('chess_online_session'); } catch (e) {}
+    qualityOn = savedQualityOn === null ? true : savedQualityOn; savedQualityOn = null;
+    playerSide = 2;
+    const ss = document.getElementById('sideSelect'); if (ss) ss.value = '2';
+    ONLINE_DISABLED_IDS.forEach(id => { const el = document.getElementById(id); if (el) el.disabled = false; });
+    document.getElementById('onlineBar').style.display = 'none';
+    resetGame(false);
+}
+document.getElementById('onlineBtn').onclick = () => {
+    document.getElementById('onlineMsg').innerText = '';
+    document.getElementById('onlineOriginNote').style.display = ONLINE_ORIGIN_OK ? 'none' : 'block';
+    document.getElementById('onlineMirrorLink').href = ONLINE_MIRROR_URL;
+    document.getElementById('onlineCreateBtn').disabled = !ONLINE_ORIGIN_OK;
+    document.getElementById('onlineJoinBtn').disabled = !ONLINE_ORIGIN_OK;
+    document.getElementById('onlineModal').style.display = 'flex';
+};
+document.getElementById('onlineCloseBtn').onclick = () => { document.getElementById('onlineModal').style.display = 'none'; };
+document.getElementById('onlineCreateBtn').onclick = async () => {
+    const msg = document.getElementById('onlineMsg');
+    msg.innerText = '创建中…';
+    try {
+        await onlineEnsure();
+        const r = await onlineRpc('chess_create_room', {});
+        enterOnline(r, null);
+    } catch (e) { msg.innerText = '创建失败：' + String((e && e.message) || e); }
+};
+document.getElementById('onlineJoinBtn').onclick = async () => {
+    const msg = document.getElementById('onlineMsg');
+    const code = (document.getElementById('onlineJoinCode').value || '').toUpperCase().trim();
+    if (code.length !== 6) { msg.innerText = '请输入 6 位房间码'; return; }
+    msg.innerText = '加入中…';
+    try {
+        await onlineEnsure();
+        const r = await onlineRpc('chess_join_room', { p_code: code });
+        const mr = await onlineDb.from('chess_moves').select('*').eq('room_id', r.room_id).order('ply', 'asc');
+        enterOnline(r, mr.data || []);
+    } catch (e) { msg.innerText = '加入失败：' + String((e && e.message) || e); }
+};
+document.getElementById('onlineResignBtn').onclick = onlineResign;
+document.getElementById('onlineLeaveBtn').onclick = onlineLeave;
+// 断线重连：本地留有房间码且房间未结束 → 拉全量着法回放恢复局面
+(function(){
+    let sess = null;
+    try { sess = JSON.parse(localStorage.getItem('chess_online_session') || 'null'); } catch (e) {}
+    if (!sess || !sess.code || !ONLINE_ORIGIN_OK) return;
+    (async () => {
+        try {
+            await onlineEnsure();
+            const info = await onlineRpc('chess_join_room', { p_code: sess.code });
+            if (info.status === 'finished') { try { localStorage.removeItem('chess_online_session'); } catch (e) {} return; }
+            const mr = await onlineDb.from('chess_moves').select('*').eq('room_id', info.room_id).order('ply', 'asc');
+            enterOnline(info, mr.data || []);
+        } catch (e) { try { localStorage.removeItem('chess_online_session'); } catch (_) {} }
+    })();
+})();
+// 回归 / 调试钩子（与部落游戏 __primitiveDebug 同思路）
+window.__chessOnline = {
+    ready: () => !!onlineDb,
+    ensure: onlineEnsure,
+    create: async () => { await onlineEnsure(); const r = await onlineRpc('chess_create_room', {}); enterOnline(r, null); return r; },
+    join: async (code) => { await onlineEnsure(); const r = await onlineRpc('chess_join_room', { p_code: code }); const mr = await onlineDb.from('chess_moves').select('*').eq('room_id', r.room_id).order('ply', 'asc'); enterOnline(r, mr.data || []); return r; },
+    move: (sr, sc, tr, tc) => { if (!online || online.desync) return false; if (!simulateMove(sr, sc, tr, tc)) return false; commitPlayerMove(sr, sc, tr, tc); return true; },
+    resign: onlineResign,
+    leave: onlineLeave,
+    poll: onlinePoll,
+    state: () => ({ online: online ? { ...online } : null, turnRed, gameOver, gameResult, board: board.map(row => row.map(p => p.side + ':' + p.id)) })
+};
 if ('serviceWorker' in navigator) {
     window.addEventListener('load', () => {
         navigator.serviceWorker.register('sw.js').then((reg)=>{
