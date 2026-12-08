@@ -179,7 +179,7 @@ chess_project/
 
 - **入口**：工具栏「⚔ 联机」。创建房间执红先行，朋友凭 6 位房间码加入执黑；轮次/成员/坐标由云端校验，断线后凭房间码自动重连回放。
 - **后端**：复用部落游戏同一 CloudBase 环境（匿名登录 + PostgreSQL rpc）。表 `chess_rooms` / `chess_moves`，五个 `SECURITY DEFINER` 函数 `chess_create_room / chess_join_room / chess_push_move / chess_finish / chess_resign`（`cloud/70–78`，一键脚本 `cloud/run-all-chess.sql`）。规则合法性由双方客户端规则内核校验，接收方先 `simulateMove` 再落子，非法即冻结防 desync。
-- **Origin 限制**：免费体验版跨域白名单只含托管默认域名，github.io / localhost 无法加白。故联机入口为托管镜像 `chess-online.html`（`tools/embed-chess.py` 生成的资源内嵌单文件）；github.io 主站联机按钮显示镜像跳转提示，AI 对弈不受影响。
+- **Origin 限制**：免费体验版跨域白名单只含托管默认域名，github.io / localhost 无法加白。故联机入口为托管镜像 `chess-live.html`（`tools/embed-chess.py` 生成的资源内嵌单文件）；github.io 主站联机按钮显示镜像跳转提示，AI 对弈不受影响。
 - **测试**：`node tests/online-e2e.cjs [baseUrl]` —— 双隔离上下文真实对局，断言着法同步、服务端轮次拒绝、认输结算与重连清理。
 
 ## License

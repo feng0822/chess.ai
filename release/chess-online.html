@@ -843,7 +843,7 @@ let savedQualityOn = null;
 const ONLINE_DISABLED_IDS = ['restartBtn','undoBtn','hintBtn','editBtn','analyzeBtn','rvFirst','rvPrev','rvNext','rvLive','sideSelect'];
 // 联机只在 CloudBase 默认白名单域名（托管镜像）可用；github.io / localhost 被跨域白名单拦截
 const ONLINE_ORIGIN_OK = /(^|\.)tcloudbaseapp\.com$/.test(location.hostname);
-const ONLINE_MIRROR_URL = 'https://cultural-sparrow-d5ey9ed15916270-1541635597.tcloudbaseapp.com/chess-online.html';
+const ONLINE_MIRROR_URL = 'https://cultural-sparrow-d5ey9ed15916270-1541635597.tcloudbaseapp.com/chess-live.html';
 const aiSideVal = () => 3 - playerSide; // AI执子
 const boardFlipped = () => playerSide === 1; // 黑方在下时翻转棋盘
 function viewR(r){ return boardFlipped() ? 9 - r : r; }
@@ -2410,6 +2410,7 @@ function setOnlineInfo(){
 function applyRemoteMove(m, useAnim){
     if (!online) return false;
     if (Number(m.ply) <= online.appliedPly) return true;
+    if (m.owner && m.owner === onlineUid) { online.appliedPly = Number(m.ply); return true; } // 自己的着法本地已落子
     // 接收方先用本地规则内核校验，非法着法拒绝落子并标记分叉
     if (!simulateMove(m.sr, m.sc, m.tr, m.tc)) { online.desync = true; setOnlineInfo(); return false; }
     const pre = preMoveCapture(m.sr, m.sc, m.tr, m.tc);
@@ -2451,7 +2452,8 @@ function onlinePush(sr, sc, tr, tc){
     (async () => {
         for (let attempt = 0; attempt < 3; attempt++) {
             try {
-                await onlineRpc('chess_push_move', { p_room: online.roomId, p_sr: sr, p_sc: sc, p_tr: tr, p_tc: tc });
+                const pr = await onlineRpc('chess_push_move', { p_room: online.roomId, p_sr: sr, p_sc: sc, p_tr: tr, p_tc: tc });
+                if (pr && pr.ply) online.appliedPly = Number(pr.ply); // 本地已落子，推进 ply 防止 poll 重复回放自己着法
                 return;
             } catch (e) {
                 const msg = String((e && e.message) || e);
@@ -2560,6 +2562,7 @@ window.__chessOnline = {
     resign: onlineResign,
     leave: onlineLeave,
     poll: onlinePoll,
+    rpc: onlineRpc,
     state: () => ({ online: online ? { ...online } : null, turnRed, gameOver, gameResult, board: board.map(row => row.map(p => p.side + ':' + p.id)) })
 };
 if ('serviceWorker' in navigator) {
