@@ -183,6 +183,19 @@ chess_project/
 - **Origin 限制**：免费体验版跨域白名单只含托管默认域名，github.io / localhost 无法加白。故联机入口为托管镜像 `chess-live.html`（`tools/embed-chess.py` 生成的资源内嵌单文件）；github.io 主站联机按钮显示镜像跳转提示，AI 对弈不受影响。
 - **测试**：`npm run test:e2e` 统一入口（含本套）；单跑 `node tests/online-e2e.cjs [baseUrl]` —— 双隔离上下文真实对局，13 断言：着法同步、服务端轮次/终局拒绝（直连 rpc）、认输结算与重连清理。
 
+## 性能实测入档（改良项 4，2026-12-08）
+
+双口径诚实呈现：**Lighthouse 13.7.0 模拟节流**（mobile = 移动端仿真 + 4× CPU / 慢 4G；desktop preset）与**真实无节流冷加载**（本机 Edge headless、每站新 context，navigation timing + paint FCP + buffered LCP）。
+
+| 站点 | LH mobile | LH desktop | 真实 FCP | 真实 LCP | 真实 load | 首屏传输 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 主站 `feng0822.github.io/chess.ai` | **99** | **100** | 1.30s | 1.30s | 2.22s | 37.8KB（HTML gzip；引擎资源按需加载） |
+| 联机镜像 `chess-live.html`（托管） | 39 | 54 | 0.71s | 0.71s | 3.50s | 6.19MB（资源内嵌单文件） |
+
+- **口径解释**：镜像为绕开托管免费档跨域白名单限制，把全部资源内嵌成 6.19MB 单文件；模拟节流下下载成为瓶颈（mobile FCP 33.0s），真实无节流网络首屏反而 0.71s。单文件是**部署取舍**而非性能优化目标，分数低不等于真实体验差。
+- **质量指标**：`npm run test:e2e` 三套 53 断言全过（本地冒烟 20 + 线上冒烟 20 + 双人联机 13），见 [`E2E-REPORT.md`](E2E-REPORT.md)。
+- **复跑**：`node tools/perf/measure.cjs`（真实首屏）；`tools/perf/lh_run.ps1` / `lhd_run.ps1`（Lighthouse mobile / desktop，`CHROME_PATH` 指向本机 Edge）。汇总 `tools/perf/perf-summary.json`，原始审计 JSON 在 `tools/perf/raw/`（含部落站对照）。
+
 ## License
 
 GPL-3.0（皮卡鱼引擎采用 GPL-3.0）

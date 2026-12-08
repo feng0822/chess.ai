@@ -1,0 +1,81 @@
+{
+ "date": "2026-12-08",
+ "lighthouse_version": "13.7.0",
+ "sites": {
+  "tribe": {
+   "mobile": {
+    "name": "tribe",
+    "score": 9,
+    "fcp": 27543.305839999975,
+    "lcp": 27584.305839999975,
+    "tbt": 1057.5,
+    "cls": 0.7825030376670717,
+    "si": 27543.305839999975
+   },
+   "desktop": {
+    "name": "tribe",
+    "score": 35,
+    "fcp": 4885,
+    "lcp": 4896,
+    "tbt": 27,
+    "cls": 0.6131
+   },
+   "real_unthrottled_ms": {
+    "fcp": 2540,
+    "lcp": 2688,
+    "load": 3313,
+    "transfer": 5406131
+   }
+  },
+  "chess": {
+   "mobile": {
+    "name": "chess",
+    "score": 99,
+    "fcp": 1257.3899999999999,
+    "lcp": 1257.3899999999999,
+    "tbt": 0,
+    "cls": 0.015541575377309795,
+    "si": 2782.0951917213074
+   },
+   "desktop": {
+    "name": "chess",
+    "score": 100,
+    "fcp": 342,
+    "lcp": 342,
+    "tbt": 0,
+    "cls": 0.0018
+   },
+   "real_unthrottled_ms": {
+    "fcp": 1296,
+    "lcp": 1296,
+    "load": 2223,
+    "transfer": 37813
+   }
+  },
+  "mirror": {
+   "mobile": {
+    "name": "mirror",
+    "score": 39,
+    "fcp": 33045.254,
+    "lcp": 33186.254,
+    "tbt": 660,
+    "cls": 0.016218765967470142,
+    "si": 33045.254
+   },
+   "desktop": {
+    "name": "mirror",
+    "score": 54,
+    "fcp": 5648,
+    "lcp": 5648,
+    "tbt": 137,
+    "cls": 0.0009
+   },
+   "real_unthrottled_ms": {
+    "fcp": 712,
+    "lcp": 712,
+    "load": 3498,
+    "transfer": 6494544
+   }
+  }
+ }
+}
